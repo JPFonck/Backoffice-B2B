@@ -1,0 +1,350 @@
+openapi: 3.0.3
+info:
+  title: Customers API
+  description: Gestión de clientes para el Backoffice B2B
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:3001
+    description: Servidor local (Docker Compose)
+
+tags:
+  - name: system
+    description: Estado del servicio
+  - name: customers
+    description: Gestión de clientes
+  - name: internal
+    description: Endpoints de uso interno entre servicios
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT firmado con JWT_SECRET compartido entre servicios
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: SERVICE_TOKEN fijo para comunicación interna entre servicios
+
+  schemas:
+    Customer:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: ACME Corp
+        email:
+          type: string
+          format: email
+          example: ops@acme.com
+        phone:
+          type: string
+          nullable: true
+          example: "0990681503"
+        created_at:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+    CustomerInput:
+      type: object
+      required: [name, email]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          example: ACME Corp
+        email:
+          type: string
+          format: email
+          example: ops@acme.com
+        phone:
+          type: string
+          example: "0990681503"
+
+    CustomerUpdate:
+      type: object
+      description: Al menos un campo debe estar presente
+      properties:
+        name:
+          type: string
+          minLength: 1
+          example: ACME Corp Renamed
+        email:
+          type: string
+          format: email
+          example: new@acme.com
+        phone:
+          type: string
+          example: "0990681599"
+
+    PaginatedCustomers:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Customer'
+        nextCursor:
+          type: string
+          nullable: true
+          description: Cursor base64 para la siguiente página. Null si no hay más resultados.
+          example: "Mg=="
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Customer not found
+
+    ValidationErrors:
+      type: object
+      properties:
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              path:
+                type: array
+                items:
+                  type: string
+              message:
+                type: string
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: Health check
+      responses:
+        '200':
+          description: Servicio disponible
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /customers:
+    post:
+      tags: [customers]
+      summary: Crear cliente
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerInput'
+      responses:
+        '201':
+          description: Cliente creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrors'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: El email ya existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Email already exists
+
+    get:
+      tags: [customers]
+      summary: Listar clientes con búsqueda y paginación
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: search
+          in: query
+          description: Busca en name y email con LIKE %term%
+          schema:
+            type: string
+          example: acme
+        - name: cursor
+          in: query
+          description: Cursor base64 del último registro visto
+          schema:
+            type: string
+          example: "Mg=="
+        - name: limit
+          in: query
+          description: Registros por página (1-100, default 20)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Lista paginada de clientes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCustomers'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /customers/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+        example: 1
+
+    get:
+      tags: [customers]
+      summary: Detalle de cliente
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Cliente encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Cliente no encontrado o soft-deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    put:
+      tags: [customers]
+      summary: Actualizar cliente
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerUpdate'
+      responses:
+        '200':
+          description: Cliente actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '400':
+          description: Validación fallida o body vacío
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrors'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Cliente no encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: El email ya existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags: [customers]
+      summary: Soft-delete de cliente
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Cliente eliminado (soft-delete)
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Cliente no encontrado o ya eliminado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /internal/customers/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+        example: 1
+    get:
+      tags: [internal]
+      summary: Detalle de cliente (uso interno)
+      description: >
+        Endpoint exclusivo para comunicación interna entre servicios.
+        Requiere SERVICE_TOKEN, no JWT de usuario.
+      security:
+        - serviceToken: []
+      responses:
+        '200':
+          description: Cliente encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '401':
+          description: SERVICE_TOKEN inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Cliente no encontrado o soft-deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'

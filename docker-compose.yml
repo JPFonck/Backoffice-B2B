@@ -1,0 +1,60 @@
+version: '3.9'
+
+networks:
+  backoffice-net:
+    driver: bridge
+
+volumes:
+  mysql-data:
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: backoffice-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootsecret
+      MYSQL_DATABASE: backoffice
+      MYSQL_USER: app
+      MYSQL_PASSWORD: secret
+    ports:
+      - '3307:3306'
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./db/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./db/02_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    networks:
+      - backoffice-net
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-u', 'app', '-psecret']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  customers-api:
+    build:
+      context: ./customers-api
+    container_name: backoffice-customers-api
+    env_file: ./customers-api/.env.example
+    ports:
+      - '3001:3001'
+    networks:
+      - backoffice-net
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  orders-api:
+    build:
+      context: ./orders-api
+    container_name: backoffice-orders-api
+    env_file: ./orders-api/.env.example
+    ports:
+      - '3002:3002'
+    networks:
+      - backoffice-net
+    depends_on:
+      mysql:
+        condition: service_healthy
+      customers-api:
+        condition: service_started

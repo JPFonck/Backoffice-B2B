@@ -1,0 +1,644 @@
+openapi: 3.0.3
+info:
+  title: Orders API
+  description: Gestión de productos y órdenes para el Backoffice B2B
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:3002
+    description: Servidor local (Docker Compose)
+
+tags:
+  - name: system
+    description: Estado del servicio
+  - name: products
+    description: Gestión de productos e inventario
+  - name: orders
+    description: Gestión de órdenes de compra
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT firmado con JWT_SECRET compartido entre servicios
+
+  schemas:
+    Product:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        sku:
+          type: string
+          example: LAPTOP-001
+        name:
+          type: string
+          example: Laptop Pro 15
+        price:
+          type: number
+          format: decimal
+          example: 1299.00
+        stock:
+          type: integer
+          example: 10
+        created_at:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+    ProductInput:
+      type: object
+      required: [sku, name, price]
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          example: LAPTOP-001
+        name:
+          type: string
+          minLength: 1
+          example: Laptop Pro 15
+        price:
+          type: number
+          exclusiveMinimum: 0
+          example: 1299.00
+        stock:
+          type: integer
+          minimum: 0
+          default: 0
+          example: 10
+
+    ProductUpdate:
+      type: object
+      description: Al menos uno de price o stock debe estar presente
+      properties:
+        price:
+          type: number
+          exclusiveMinimum: 0
+          example: 1199.00
+        stock:
+          type: integer
+          minimum: 0
+          example: 15
+
+    PaginatedProducts:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+        nextCursor:
+          type: string
+          nullable: true
+          description: Cursor base64 para la siguiente página. Null si no hay más resultados.
+          example: "Mg=="
+
+    OrderItem:
+      type: object
+      properties:
+        product_id:
+          type: integer
+          example: 1
+        qty:
+          type: integer
+          example: 2
+        unit_price:
+          type: number
+          format: decimal
+          description: Precio del producto al momento de crear la orden
+          example: 1299.00
+        subtotal:
+          type: number
+          format: decimal
+          example: 2598.00
+
+    OrderItemInput:
+      type: object
+      required: [product_id, qty]
+      properties:
+        product_id:
+          type: integer
+          example: 1
+        qty:
+          type: integer
+          minimum: 1
+          example: 2
+
+    OrderInput:
+      type: object
+      required: [customer_id, items]
+      properties:
+        customer_id:
+          type: integer
+          example: 1
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OrderItemInput'
+
+    Order:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        customer_id:
+          type: integer
+          example: 1
+        status:
+          type: string
+          enum: [CREATED, CONFIRMED, CANCELED]
+          example: CREATED
+        total:
+          type: number
+          format: decimal
+          example: 2598.00
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        created_at:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+    OrderWithItems:
+      allOf:
+        - $ref: '#/components/schemas/Order'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OrderItem'
+
+    PaginatedOrders:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Order'
+        nextCursor:
+          type: string
+          nullable: true
+          description: Cursor base64 para la siguiente página. Null si no hay más resultados.
+          example: "Mg=="
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Order not found
+
+    ValidationErrors:
+      type: object
+      properties:
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              path:
+                type: array
+                items:
+                  type: string
+              message:
+                type: string
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: Health check
+      responses:
+        '200':
+          description: Servicio disponible
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /products:
+    post:
+      tags: [products]
+      summary: Crear producto
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '201':
+          description: Producto creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrors'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: El SKU ya existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: SKU already exists
+
+    get:
+      tags: [products]
+      summary: Listar productos con paginación
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          description: Cursor base64 del último registro visto
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Registros por página (1-100, default 20)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Lista paginada de productos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProducts'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /products/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+        example: 1
+
+    get:
+      tags: [products]
+      summary: Detalle de producto
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Producto encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Producto no encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    patch:
+      tags: [products]
+      summary: Actualizar precio y/o stock
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductUpdate'
+      responses:
+        '200':
+          description: Producto actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          description: Validación fallida o body vacío
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrors'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Producto no encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orders:
+    post:
+      tags: [orders]
+      summary: Crear orden
+      description: >
+        Ejecuta en una sola transacción MySQL: verifica cliente en Customers API,
+        verifica stock de cada producto (SELECT FOR UPDATE), calcula total,
+        inserta la orden y los items, y decrementa el stock.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderInput'
+      responses:
+        '201':
+          description: Orden creada en estado CREATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderWithItems'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrors'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Cliente no encontrado, producto no encontrado o stock insuficiente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                cliente:
+                  value: { error: "Customer not found" }
+                producto:
+                  value: { error: "Product 5 not found" }
+                stock:
+                  value: { error: "Insufficient stock for product 1" }
+        '503':
+          description: Customers API no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    get:
+      tags: [orders]
+      summary: Listar órdenes con filtros y paginación
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          description: Cursor base64 del último registro visto
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Registros por página (1-100, default 20)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: status
+          in: query
+          description: Filtrar por estado
+          schema:
+            type: string
+            enum: [CREATED, CONFIRMED, CANCELED]
+        - name: customer_id
+          in: query
+          description: Filtrar por cliente
+          schema:
+            type: integer
+        - name: from
+          in: query
+          description: Filtrar por fecha de creación (desde). Formato ISO 8601 (ej. 2024-01-01)
+          schema:
+            type: string
+            format: date
+          example: "2024-01-01"
+        - name: to
+          in: query
+          description: Filtrar por fecha de creación (hasta). Formato ISO 8601 (ej. 2024-12-31)
+          schema:
+            type: string
+            format: date
+          example: "2024-12-31"
+      responses:
+        '200':
+          description: Lista paginada de órdenes (sin items)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOrders'
+        '400':
+          description: Formato de fecha inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orders/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+        example: 1
+
+    get:
+      tags: [orders]
+      summary: Detalle de orden con items
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Orden encontrada con sus items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderWithItems'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Orden no encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orders/{id}/confirm:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+        example: 1
+
+    post:
+      tags: [orders]
+      summary: Confirmar orden (idempotente)
+      description: >
+        Cambia el estado de la orden de CREATED a CONFIRMED.
+        Requiere el header X-Idempotency-Key. Si se envía la misma key dos veces,
+        el segundo request devuelve la respuesta almacenada sin reejecutar la lógica.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          description: Clave única para garantizar idempotencia. Expira en 24 horas.
+          schema:
+            type: string
+          example: "order-1-confirm-v1"
+      responses:
+        '200':
+          description: Orden confirmada (o respuesta idempotente almacenada)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderWithItems'
+        '400':
+          description: Header X-Idempotency-Key ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Orden no encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Request duplicado en vuelo o orden ya cancelada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: La orden ya está confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orders/{id}/cancel:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+        example: 1
+
+    post:
+      tags: [orders]
+      summary: Cancelar orden
+      description: >
+        Cancela la orden y restaura el stock de los productos.
+        Reglas: órdenes CREATED se cancelan siempre; órdenes CONFIRMED solo
+        dentro de los 10 minutos siguientes a la confirmación.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Orden cancelada con stock restaurado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderWithItems'
+        '401':
+          description: Token JWT inválido o ausente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Orden no encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: La orden ya está cancelada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Ventana de cancelación expirada (más de 10 min desde confirmación)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Cancellation window has expired (10 minutes after confirmation)

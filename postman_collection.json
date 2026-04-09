@@ -1,0 +1,616 @@
+{
+  "info": {
+    "name": "Backoffice B2B",
+    "_postman_id": "c1a2b3c4-d5e6-7890-abcd-ef1234567890",
+    "description": "Colección completa para el sistema de gestión de pedidos B2B.\n\nAntes de usar esta colección:\n1. Levanta el sistema con: docker compose up --build\n2. Genera un JWT (ver carpeta '0 - Setup')\n3. Pega el JWT en la variable de colección jwt_token",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_customers",
+      "value": "http://localhost:3001",
+      "type": "string"
+    },
+    {
+      "key": "base_orders",
+      "value": "http://localhost:3002",
+      "type": "string"
+    },
+    {
+      "key": "base_lambda",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "jwt_token",
+      "value": "",
+      "type": "string",
+      "description": "JWT generado con el one-liner de node. Ver carpeta 0 - Setup."
+    },
+    {
+      "key": "service_token",
+      "value": "internal-service-token-change-in-production",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0 - Setup",
+      "item": [
+        {
+          "name": "Generar JWT de prueba",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = 'supersecret_change_in_production';",
+                  "const header = { alg: 'HS256', typ: 'JWT' };",
+                  "const payload = {",
+                  "    sub: 'test',",
+                  "    iat: Math.floor(Date.now() / 1000),",
+                  "    exp: Math.floor(Date.now() / 1000) + 3600",
+                  "};",
+                  "",
+                  "function base64url(str) {",
+                  "    return btoa(str).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=/g, '');",
+                  "}",
+                  "",
+                  "const headerB64 = base64url(JSON.stringify(header));",
+                  "const payloadB64 = base64url(JSON.stringify(payload));",
+                  "const signingInput = headerB64 + '.' + payloadB64;",
+                  "",
+                  "// Firmar con HMAC-SHA256 usando CryptoJS disponible en Postman",
+                  "const signature = CryptoJS.HmacSHA256(signingInput, secret);",
+                  "const signatureB64 = base64url(CryptoJS.enc.Base64.stringify(signature));",
+                  "",
+                  "const token = signingInput + '.' + signatureB64;",
+                  "pm.collectionVariables.set('jwt_token', token);",
+                  "",
+                  "pm.test('JWT generado correctamente', function () {",
+                  "    pm.expect(pm.collectionVariables.get('jwt_token')).to.not.be.empty;",
+                  "    console.log('JWT:', pm.collectionVariables.get('jwt_token'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_customers}}/health",
+              "host": ["{{base_customers}}"],
+              "path": ["health"]
+            },
+            "description": "Ejecuta este request para generar automáticamente el JWT y guardarlo en la variable jwt_token de la colección."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1 - Customers API",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_customers}}/health",
+              "host": ["{{base_customers}}"],
+              "path": ["health"]
+            },
+            "description": "Verifica que Customers API está disponible. No requiere autenticación."
+          },
+          "response": []
+        },
+        {
+          "name": "Crear cliente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test Corp\",\n  \"email\": \"test@corp.com\",\n  \"phone\": \"555-0100\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_customers}}/customers",
+              "host": ["{{base_customers}}"],
+              "path": ["customers"]
+            },
+            "description": "Crea un nuevo cliente. El email debe ser único (409 si ya existe)."
+          },
+          "response": []
+        },
+        {
+          "name": "Listar clientes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_customers}}/customers?limit=20",
+              "host": ["{{base_customers}}"],
+              "path": ["customers"],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "",
+                  "description": "Busca en name y email con LIKE %term%",
+                  "disabled": true
+                },
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "Cursor base64 del último registro visto",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Registros por página (max 100)"
+                }
+              ]
+            },
+            "description": "Lista clientes con paginación por cursor. Activa los query params opcionales según necesites."
+          },
+          "response": []
+        },
+        {
+          "name": "Obtener cliente",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_customers}}/customers/1",
+              "host": ["{{base_customers}}"],
+              "path": ["customers", "1"]
+            },
+            "description": "Retorna el detalle del cliente con id=1 (ACME Corp del seed)."
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar cliente",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"ACME Corp Updated\",\n  \"phone\": \"555-9999\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_customers}}/customers/1",
+              "host": ["{{base_customers}}"],
+              "path": ["customers", "1"]
+            },
+            "description": "Actualiza el cliente con id=1. Al menos un campo debe estar presente (name, email o phone)."
+          },
+          "response": []
+        },
+        {
+          "name": "Eliminar cliente",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_customers}}/customers/1",
+              "host": ["{{base_customers}}"],
+              "path": ["customers", "1"]
+            },
+            "description": "Soft-delete del cliente con id=1. Responde 204 sin body. El cliente no aparece en listados pero sus órdenes siguen existiendo en la base de datos."
+          },
+          "response": []
+        },
+        {
+          "name": "Obtener cliente (interno)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{service_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_customers}}/internal/customers/1",
+              "host": ["{{base_customers}}"],
+              "path": ["internal", "customers", "1"]
+            },
+            "description": "Endpoint interno usado por Orders API y el Lambda Orquestador. Requiere SERVICE_TOKEN (no JWT de usuario). Usa timingSafeEqual para comparación segura."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 - Orders API — Productos",
+      "item": [
+        {
+          "name": "Crear producto",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"NEW-PROD-001\",\n  \"name\": \"New Product\",\n  \"price\": 99.99,\n  \"stock\": 25\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_orders}}/products",
+              "host": ["{{base_orders}}"],
+              "path": ["products"]
+            },
+            "description": "Crea un nuevo producto. El SKU debe ser único (409 si ya existe)."
+          },
+          "response": []
+        },
+        {
+          "name": "Listar productos",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_orders}}/products?limit=20",
+              "host": ["{{base_orders}}"],
+              "path": ["products"],
+              "query": [
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "Cursor base64 del último registro visto",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Registros por página (max 100)"
+                }
+              ]
+            },
+            "description": "Lista todos los productos con paginación por cursor."
+          },
+          "response": []
+        },
+        {
+          "name": "Obtener producto",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_orders}}/products/1",
+              "host": ["{{base_orders}}"],
+              "path": ["products", "1"]
+            },
+            "description": "Retorna el detalle del producto con id=1 (Laptop Pro 15 del seed, precio 1299.00, stock 10)."
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar precio/stock",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 1199.00,\n  \"stock\": 15\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_orders}}/products/1",
+              "host": ["{{base_orders}}"],
+              "path": ["products", "1"]
+            },
+            "description": "Actualiza precio y/o stock del producto con id=1. Al menos un campo debe estar presente."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 - Orders API — Órdenes",
+      "item": [
+        {
+          "name": "Crear orden",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": 1,\n  \"items\": [\n    { \"product_id\": 2, \"qty\": 1 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_orders}}/orders",
+              "host": ["{{base_orders}}"],
+              "path": ["orders"]
+            },
+            "description": "Crea una orden en estado CREATED para ACME Corp (customer_id=1) con 1x Wireless Mouse (product_id=2, precio 29.99). Ejecuta en transacción MySQL con SELECT FOR UPDATE en productos."
+          },
+          "response": []
+        },
+        {
+          "name": "Listar órdenes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_orders}}/orders?limit=20",
+              "host": ["{{base_orders}}"],
+              "path": ["orders"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "CREATED",
+                  "description": "Filtrar por estado: CREATED, CONFIRMED, CANCELED",
+                  "disabled": true
+                },
+                {
+                  "key": "customer_id",
+                  "value": "",
+                  "description": "Filtrar por cliente",
+                  "disabled": true
+                },
+                {
+                  "key": "from",
+                  "value": "2024-01-01",
+                  "description": "Fecha de creación desde (ISO 8601)",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2024-12-31",
+                  "description": "Fecha de creación hasta (ISO 8601)",
+                  "disabled": true
+                },
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "Cursor base64 del último registro visto",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Registros por página (max 100)"
+                }
+              ]
+            },
+            "description": "Lista órdenes (sin items) con filtros opcionales por estado, cliente y rango de fechas. Activa los query params que necesites."
+          },
+          "response": []
+        },
+        {
+          "name": "Obtener orden",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_orders}}/orders/1",
+              "host": ["{{base_orders}}"],
+              "path": ["orders", "1"]
+            },
+            "description": "Retorna el detalle de la orden con id=1 incluyendo todos sus items (LEFT JOIN con order_items)."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirmar orden",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Idempotency-Key",
+                "value": "test-key-{{$timestamp}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_orders}}/orders/1/confirm",
+              "host": ["{{base_orders}}"],
+              "path": ["orders", "1", "confirm"]
+            },
+            "description": "Confirma la orden con id=1 cambiando su estado a CONFIRMED.\n\n{{$timestamp}} genera un valor único en cada ejecución. Para probar idempotencia, reemplaza {{$timestamp}} por un valor fijo (ej: my-key-001) y envía dos veces el mismo request: la segunda vez devuelve la respuesta almacenada sin reejecutar nada."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancelar orden",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_orders}}/orders/1/cancel",
+              "host": ["{{base_orders}}"],
+              "path": ["orders", "1", "cancel"]
+            },
+            "description": "Cancela la orden con id=1 y restaura el stock de todos sus productos.\n\nReglas:\n- CREATED → cancela siempre (200)\n- CONFIRMED → cancela solo si han pasado menos de 10 min desde confirmed_at (200), si no → 422\n- CANCELED → 409 (ya cancelada)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4 - Lambda Orquestador",
+      "item": [
+        {
+          "name": "Crear y confirmar orden",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": 2,\n  \"items\": [\n    { \"product_id\": 2, \"qty\": 2 }\n  ],\n  \"idempotency_key\": \"demo-key-001\",\n  \"correlation_id\": \"req-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_lambda}}/orchestrator/create-and-confirm-order",
+              "host": ["{{base_lambda}}"],
+              "path": ["orchestrator", "create-and-confirm-order"]
+            },
+            "description": "Flujo completo en 4 pasos:\n1. Valida cliente TechStart SAS (customer_id=2)\n2. Crea orden con 2x Wireless Mouse (product_id=2, precio 29.99)\n3. Confirma la orden con la idempotency_key\n4. Devuelve JSON consolidado con customer + order\n\nTotal esperado: 59.98\nStatus esperado: CONFIRMED\n\nNo requiere autenticación externa. Internamente usa SERVICE_TOKEN para Customers API y genera un JWT propio para Orders API."
+          },
+          "response": []
+        },
+        {
+          "name": "Crear y confirmar orden (idempotencia)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": 2,\n  \"items\": [\n    { \"product_id\": 2, \"qty\": 2 }\n  ],\n  \"idempotency_key\": \"demo-key-001\",\n  \"correlation_id\": \"req-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_lambda}}/orchestrator/create-and-confirm-order",
+              "host": ["{{base_lambda}}"],
+              "path": ["orchestrator", "create-and-confirm-order"]
+            },
+            "description": "Request idéntico al anterior con la misma idempotency_key (demo-key-001).\n\nComportamiento esperado: el paso de confirmación devuelve la respuesta almacenada sin reejecutar la lógica de confirmación.\n\nNOTA (limitación conocida): El Lambda no tiene idempotencia propia en la creación. Se generará una orden huérfana en estado CREATED. Para limpiarla: POST /orders/:id/cancel en Orders API, lo que restaura el stock automáticamente."
+          },
+          "response": []
+        },
+        {
+          "name": "Crear y confirmar orden (cliente inexistente)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": 999,\n  \"items\": [\n    { \"product_id\": 2, \"qty\": 1 }\n  ],\n  \"idempotency_key\": \"demo-key-error-001\",\n  \"correlation_id\": \"req-error-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_lambda}}/orchestrator/create-and-confirm-order",
+              "host": ["{{base_lambda}}"],
+              "path": ["orchestrator", "create-and-confirm-order"]
+            },
+            "description": "Demuestra el manejo de errores: customer_id=999 no existe.\n\nRespuesta esperada (422):\n{\n  \"success\": false,\n  \"correlationId\": \"req-error-001\",\n  \"failedStep\": \"validate_customer\",\n  \"error\": \"Customer not found\"\n}\n\nEl campo failedStep identifica exactamente en qué paso del flujo ocurrió el error."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
